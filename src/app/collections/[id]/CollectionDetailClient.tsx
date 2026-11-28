@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
@@ -100,7 +99,39 @@ export default function CollectionDetailClient({
         }
 
         const data = await response.json();
-        setSearchResults(data.results || data);
+        const tmdbResults: Movie[] = data.results || data;
+
+        // Include admin-created movies in search results as well.
+        const managedSnapshot = await getDocs(
+          collection(db, "managedMovies")
+        );
+
+        const managedResults: Movie[] = managedSnapshot.docs
+          .map((document) => {
+            const movieData = document.data();
+
+            return {
+              id: movieData.tmdbId,
+              title: movieData.title,
+              poster_path: movieData.poster_path ?? null,
+              backdrop_path: movieData.poster_path ?? null,
+              overview: movieData.overview ?? "",
+              release_date: movieData.release_date ?? "",
+              vote_average: movieData.vote_average ?? 0,
+            } as Movie;
+          })
+          .filter((movie) =>
+            movie.title.toLowerCase().includes(query.toLowerCase())
+          );
+
+        const combined = [...managedResults, ...tmdbResults];
+
+        setSearchResults(
+          combined.filter(
+            (movie, index, list) =>
+              list.findIndex((item) => item.id === movie.id) === index
+          )
+        );
       } catch (error) {
         console.error("Search error:", error);
         setSearchResults([]);
@@ -163,36 +194,89 @@ export default function CollectionDetailClient({
       }
 
       const data = await response.json();
+      const tmdbMovies: Movie[] = data.results || data;
 
-      setPopularMovies(data.results || data);
+      // Fetch admin-created movies from Firestore.
+      const managedSnapshot = await getDocs(
+        collection(db, "managedMovies")
+      );
+
+      const managedMovies: Movie[] = managedSnapshot.docs.map(
+        (document) => {
+          const movieData = document.data();
+
+          return {
+            id: movieData.tmdbId,
+            title: movieData.title,
+            poster_path: movieData.poster_path ?? null,
+            backdrop_path: movieData.poster_path ?? null,
+            overview: movieData.overview ?? "",
+            release_date: movieData.release_date ?? "",
+            vote_average: movieData.vote_average ?? 0,
+          } as Movie;
+        }
+      );
+
+      const combined = [...managedMovies, ...tmdbMovies];
+
+      setPopularMovies(
+        combined.filter(
+          (movie, index, list) =>
+            list.findIndex((item) => item.id === movie.id) === index
+        )
+      );
     } catch (error) {
-      console.error("Failed to load popular movies:", error);
+      console.error("Failed to load popular and managed movies:", error);
     }
   }
 
-  async function loadCollectionMovies(movieIds: number[]) {
+    async function loadCollectionMovies(movieIds: number[]) {
     setMoviesLoading(true);
 
     try {
       if (!movieIds || movieIds.length === 0) {
         setCollectionMovies([]);
-        setMoviesLoading(false);
         return;
       }
 
       const movies = await Promise.all(
         movieIds.map(async (movieId) => {
-          const response = await fetch(`/api/movies/${movieId}`);
+          // Negative IDs identify movies created manually by an admin.
+          if (movieId < 0) {
+            const managedQuery = query(
+              collection(db, "managedMovies"),
+              where("tmdbId", "==", movieId)
+            );
 
-          if (!response.ok) {
-            return null;
+            const snapshot = await getDocs(managedQuery);
+
+            if (snapshot.empty) return null;
+
+            const movieData = snapshot.docs[0].data();
+
+            return {
+              id: movieData.tmdbId,
+              title: movieData.title,
+              poster_path: movieData.poster_path ?? null,
+              backdrop_path: movieData.poster_path ?? null,
+              overview: movieData.overview ?? "",
+              release_date: movieData.release_date ?? "",
+              vote_average: movieData.vote_average ?? 0,
+            } as Movie;
           }
 
-          return response.json();
+          // Positive IDs are TMDB movies.
+          const response = await fetch(`/api/movies/${movieId}`);
+
+          if (!response.ok) return null;
+
+          return await response.json();
         })
       );
 
-      setCollectionMovies(movies.filter((movie) => movie !== null));
+      setCollectionMovies(
+        movies.filter((movie): movie is Movie => movie !== null)
+      );
     } catch (error) {
       console.error("Failed to load collection movies:", error);
     } finally {
@@ -434,7 +518,7 @@ export default function CollectionDetailClient({
           </div>
         </div>
 
-        {/* Collection Movies */}
+                {/* Collection Movies */}
         <section className="mb-16">
           <div className="mb-6 flex items-center justify-between">
             <h2 className="text-2xl font-bold">
@@ -472,7 +556,7 @@ export default function CollectionDetailClient({
                           className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                         />
                       ) : (
-                        <div className="flex h-full items-center justify-center text-zinc-500">
+                        <div className="flex items-center justify-center text-zinc-500">
                           No Poster
                         </div>
                       )}
@@ -565,7 +649,7 @@ export default function CollectionDetailClient({
                             className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                           />
                         ) : (
-                          <div className="flex h-full items-center justify-center text-zinc-500">
+                          <div className="flex items-center justify-center text-zinc-500">
                             No Poster
                           </div>
                         )}

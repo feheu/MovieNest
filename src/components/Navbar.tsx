@@ -1,4 +1,3 @@
-
 "use client";
 
 import Link from "next/link";
@@ -12,7 +11,7 @@ export default function Navbar() {
   async function handleLogout() {
     try {
       await signOut(auth);
-      window.location.href = "/";
+      window.location.href = "/login";
     } catch (error) {
       console.error("Logout failed:", error);
     }

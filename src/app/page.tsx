@@ -1,32 +1,79 @@
-
 "use client";
 
 import Navbar from "@/components/Navbar";
 import { useEffect, useMemo, useState } from "react";
 import { Movie } from "@/types/movie";
 import { getMovieBackdrop, getMoviePoster } from "@/lib/movie-images";
+import { collection, getDocs } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { useAuth } from "@/context/AuthContext";
+import { useRouter } from "next/navigation";
 
 export default function Home() {
+  const { user, loading: authLoading } = useAuth();
+  const router = useRouter();
+
   const [movies, setMovies] = useState<Movie[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
 
+  // Protect the Discover page
   useEffect(() => {
+    if (!authLoading && !user) {
+      router.replace("/login");
+    }
+  }, [authLoading, user, router]);
+
+  // Fetch movies only when authenticated
+  useEffect(() => {
+    if (authLoading || !user) {
+      return;
+    }
+
     async function fetchMovies() {
       setLoading(true);
       setError("");
 
       try {
+        // Fetch TMDB movies
         const response = await fetch(`/api/movies?page=${page}`);
 
         if (!response.ok) {
           throw new Error("Failed to load movies");
         }
 
-        const data: Movie[] = await response.json();
-        setMovies(data);
+        const tmdbMovies: Movie[] = await response.json();
+
+        // Fetch admin-managed movies from Firestore
+        const managedSnapshot = await getDocs(
+          collection(db, "managedMovies")
+        );
+
+        const managedMovies: Movie[] = managedSnapshot.docs.map((doc) => {
+          const data = doc.data();
+
+          return {
+            id: data.tmdbId,
+            title: data.title,
+            poster_path: data.poster_path,
+            overview: data.overview,
+            release_date: data.release_date,
+            backdrop_path: data.poster_path,
+            vote_average: data.vote_average ?? 0,
+          } as Movie;
+        });
+
+        // Combine movies and prevent duplicate IDs
+        const combinedMovies = [...managedMovies, ...tmdbMovies];
+
+        const uniqueMovies = combinedMovies.filter(
+          (movie, index, self) =>
+            index === self.findIndex((m) => m.id === movie.id)
+        );
+
+        setMovies(uniqueMovies);
       } catch (err) {
         console.error(err);
         setError("Unable to load movies. Please try again later.");
@@ -36,7 +83,7 @@ export default function Home() {
     }
 
     fetchMovies();
-  }, [page]);
+  }, [page, authLoading, user]);
 
   const filteredMovies = useMemo(() => {
     return movies.filter((movie) =>
@@ -45,6 +92,18 @@ export default function Home() {
   }, [movies, search]);
 
   const featuredMovie = page === 1 && !search ? movies[0] : undefined;
+
+  // Prevent rendering Discover while authentication is being checked
+  if (authLoading || !user) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#09090b] text-white">
+        <div className="text-center">
+          <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-4 border-zinc-700 border-t-amber-400" />
+          <p className="text-sm text-zinc-400">Checking authentication...</p>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-screen bg-[#09090b] text-white">

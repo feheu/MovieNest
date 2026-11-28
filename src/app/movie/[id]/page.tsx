@@ -1,38 +1,93 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { MovieDetails } from "@/types/movie";
 import { getMovieBackdrop, getMoviePoster } from "@/lib/movie-images";
+import { collection, getDocs, query, where } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { useAuth } from "@/context/AuthContext";
 
 export default function MovieDetailPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
+  const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
+
   const [movie, setMovie] = useState<MovieDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [movieId, setMovieId] = useState("");
 
+  // Resolve movie ID
   useEffect(() => {
     params.then((resolvedParams) => {
       setMovieId(resolvedParams.id);
     });
   }, [params]);
 
+  // Authentication guard
   useEffect(() => {
-    if (!movieId) return;
+    if (!authLoading && !user) {
+      router.replace("/login");
+    }
+  }, [authLoading, user, router]);
+
+  // Fetch movie only when authenticated
+  useEffect(() => {
+    if (authLoading || !user || !movieId) return;
 
     async function fetchMovie() {
       try {
-        const response = await fetch(`/api/movies/${movieId}`);
+        const numericId = Number(movieId);
 
-        if (!response.ok) {
-          throw new Error("Failed to load movie details");
+        // Admin-created movies use negative IDs and are stored in Firestore.
+        if (numericId < 0) {
+          const managedMoviesQuery = query(
+            collection(db, "managedMovies"),
+            where("tmdbId", "==", numericId)
+          );
+
+          const snapshot = await getDocs(managedMoviesQuery);
+
+          if (snapshot.empty) {
+            throw new Error("Manually created movie not found");
+          }
+
+          const data = snapshot.docs[0].data();
+
+          const manualMovie: MovieDetails = {
+            id: data.tmdbId,
+            title: data.title,
+            overview: data.overview ?? "",
+            poster_path: data.poster_path ?? null,
+            backdrop_path: data.poster_path ?? null,
+            release_date: data.release_date ?? "",
+            vote_average: data.vote_average ?? 0,
+            runtime: data.runtime ?? 0,
+            tagline: "",
+            genres: (data.genres ?? []).map(
+              (genre: string, index: number) => ({
+                id: index,
+                name: genre,
+              })
+            ),
+          };
+
+          setMovie(manualMovie);
+        } else {
+          // Normal TMDB movies
+          const response = await fetch(`/api/movies/${movieId}`);
+
+          if (!response.ok) {
+            throw new Error("Failed to load movie details");
+          }
+
+          const data: MovieDetails = await response.json();
+          setMovie(data);
         }
-
-        const data: MovieDetails = await response.json();
-        setMovie(data);
       } catch (err) {
         console.error(err);
         setError("Unable to load movie details.");
@@ -42,7 +97,19 @@ export default function MovieDetailPage({
     }
 
     fetchMovie();
-  }, [movieId]);
+  }, [authLoading, user, movieId]);
+
+  // Redirect/loading protection
+  if (authLoading || !user) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#09090b] text-white">
+        <div className="text-center">
+          <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-4 border-zinc-700 border-t-amber-400" />
+          <p className="text-zinc-400">Checking authentication...</p>
+        </div>
+      </main>
+    );
+  }
 
   if (loading) {
     return (
@@ -73,6 +140,19 @@ export default function MovieDetailPage({
     );
   }
 
+  // Handle absolute image URLs for manually created movies
+  const posterImage = movie.poster_path
+    ? movie.poster_path.startsWith("http")
+      ? movie.poster_path
+      : getMoviePoster(movie.poster_path)
+    : getMoviePoster(movie.poster_path);
+
+  const backdropImage = movie.backdrop_path
+    ? movie.backdrop_path.startsWith("http")
+      ? movie.backdrop_path
+      : getMovieBackdrop(movie.backdrop_path)
+    : getMovieBackdrop(movie.backdrop_path);
+
   return (
     <main className="min-h-screen bg-[#09090b] text-white">
       {/* Navbar */}
@@ -86,7 +166,10 @@ export default function MovieDetailPage({
           </a>
 
           <div className="flex items-center gap-6">
-            <a href="/" className="text-sm text-zinc-300 transition hover:text-white">
+            <a
+              href="/"
+              className="text-sm text-zinc-300 transition hover:text-white"
+            >
               Home
             </a>
             <a
@@ -110,7 +193,7 @@ export default function MovieDetailPage({
         <div
           className="absolute inset-0 bg-cover bg-center"
           style={{
-            backgroundImage: `url(${getMovieBackdrop(movie.backdrop_path)})`,
+            backgroundImage: `url(${backdropImage})`,
           }}
         />
 
@@ -173,7 +256,7 @@ export default function MovieDetailPage({
         <div className="grid gap-10 md:grid-cols-[280px_1fr]">
           <div className="mx-auto w-full max-w-[280px]">
             <img
-              src={getMoviePoster(movie.poster_path)}
+              src={posterImage}
               alt={movie.title}
               className="w-full rounded-2xl border border-white/10 shadow-2xl"
             />

@@ -3,7 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { signInWithEmailAndPassword } from "firebase/auth";
-import { auth } from "@/lib/firebase";
+import { doc, getDoc } from "firebase/firestore";
+import { auth, db } from "@/lib/firebase";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -17,8 +18,30 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      await signInWithEmailAndPassword(auth, email, password);
-      window.location.href = "/";
+      const userCredential = await signInWithEmailAndPassword(
+        auth,
+        email,
+        password
+      );
+
+      const user = userCredential.user;
+
+      // Retrieve user role from Firestore
+      const userDoc = await getDoc(doc(db, "users", user.uid));
+
+      if (!userDoc.exists()) {
+        setError("User profile not found.");
+        return;
+      }
+
+      const userData = userDoc.data();
+
+      // Redirect based on role
+      if (userData.role === "admin") {
+        window.location.href = "/admin";
+      } else {
+        window.location.href = "/";
+      }
     } catch (err: unknown) {
       const firebaseError = err as { code?: string };
 
@@ -28,12 +51,15 @@ export default function LoginPage() {
         case "auth/user-not-found":
           setError("Invalid email or password.");
           break;
+
         case "auth/invalid-email":
           setError("Please enter a valid email address.");
           break;
+
         case "auth/too-many-requests":
           setError("Too many attempts. Please try again later.");
           break;
+
         default:
           setError("Unable to sign in. Please try again.");
           console.error(err);
@@ -68,7 +94,9 @@ export default function LoginPage() {
 
           <form onSubmit={handleLogin} className="space-y-5">
             <div>
-              <label className="mb-2 block text-sm font-medium">Email</label>
+              <label className="mb-2 block text-sm font-medium">
+                Email
+              </label>
 
               <input
                 type="email"
